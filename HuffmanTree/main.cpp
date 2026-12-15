@@ -1,6 +1,7 @@
 #include <iostream>
 #include <string>
 #include <new>
+#include <cstdio>
 
 using namespace std;
 
@@ -139,6 +140,7 @@ public:
 
 class HuffmanTree {
 	TreeNode* root;
+	string codes[256]; //codes[c] = binary codes for char c
 
 	void destroyTree(TreeNode* recNode) {
 		if (recNode == nullptr) {
@@ -149,17 +151,20 @@ class HuffmanTree {
 		delete recNode;
 	}
 
-	//left edge = 0, right edge = 1, leaves hold characters
-	void PrintCodes(TreeNode* recNode, string code) {
+	//traverse the tree, left edge = 0, right edge = 1, leaves hold characters
+	void GenerateCodes(TreeNode* recNode, string code) {
 		if (recNode == nullptr)
 			return;
 
 		if (recNode->left == nullptr && recNode->right == nullptr) {
-			cout << recNode->ch << " (freq: " << recNode->data << ")" << code << endl;
+			if (code == "")
+				code = "0"; // if file contains unique character, assign code "0"
+
+			codes[(char)recNode->ch] = code;
 			return;
 		}
-		PrintCodes(recNode->left, code + "0");
-		PrintCodes(recNode->right, code + "1");
+		GenerateCodes(recNode->left, code + "0");
+		GenerateCodes(recNode->right, code + "1");
 	}
 
 public:
@@ -167,6 +172,11 @@ public:
 	~HuffmanTree() { destroyTree(root); }
 
 	void Build(char chars[], int freqs[], int size) {
+
+		// if file empty , program doesnt crash
+		if (size == 0)
+			return;
+
 		Heap h;
 
 		//one leaf per character
@@ -188,35 +198,104 @@ public:
 
 		//last node is the tree's root
 		h.Poll(&root);
+
+		//Traverse tree to generate codes for each character
+		GenerateCodes(root, "");
 	}
 
 	void PrintCodes() {
-		PrintCodes(root, "");
+		bool any = false;
+		for (int i = 0; i < 256; i++)
+		{
+			if (codes[i] != "")
+			{
+				cout << (char)i << " : " << codes[i] << endl;
+				any = true;
+			}
+		}
+		if (!any)
+			cout << "Nothing to encode." << endl;
+	}
+
+	//Save the codes. one line per character, format: <ASCII code> <binary code>
+
+	bool SaveCodes(string& codPath) {
+		FILE* f = fopen(codPath.c_str(), "w");
+		if (f == nullptr)
+			return false;
+
+		for (int i = 0; i < 256; i++) {
+			if (codes[i] != "") {
+				fprintf(f, "%d %s\n", i, codes[i].c_str());
+			}
+		}
+		fclose(f);
+		return true;
+	}
+
+	//read a .cod file and load the codes into the codes array.
+	//returns number of codes loaded, or -1 if file cannot be opened
+	int LoadCodes(string& codPath, string codes[256]) {
+		FILE* f = fopen(codPath.c_str(), "r");
+		if (f == nullptr)
+			return -1;
+
+		for (int i = 0; i < 256; i++)
+			codes[i] = "";
+
+		int loaded = 0;
+		int ascii;
+		char bits[300];
+		while (fscanf(f, "%d %299s\n", &ascii, bits) == 2) {
+			if (ascii >= 0 && ascii < 256){
+				codes[ascii] = bits;
+				loaded++;
+			}
+		}
+		fclose(f);
+		return loaded;
 	}
 };
 
 int main() {
-	//user enters sentece 
 
-	string text;
-	cout << "enter sentence";
-	getline(cin, text);
+	//ask for file path and open file
+
+	string path;
+	cout << "Enter pathway of file: " << endl;
+	getline(cin, path);
+
+	//opens file from user computer
+	FILE* in = fopen(path.c_str(), "r");
+
+	if (in == nullptr) {
+		cout << "Cant open the file" << endl;
+		return 1;
+	}
 
 	//counts every letter 
 
 	int count[256] = { 0 };
-	for (int i = 0; i < (int)text.size(); i++) {
-		if (text[i] >= 'a' && text[i] <= 'z' || text[i] >= 'A' && text[i] <= 'Z') {
-			count[(char)text[i]]++;
+	int c;
+	while ((c = fgetc(in)) != EOF) {
+		if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
+			count[c]++;
 		}
-
 	}
+	fclose(in);
+
 
 	//writes frequency table + collects for tree
 	FILE* out = fopen("frequency.txt", "w");
+	if (out == nullptr) {
+		cout << "Could not create frequency.txt" << endl;
+		return 1;
+	}
+
 	char chars[256];
 	int freqs[256];
 	int n = 0;
+
 	for (int i = 0; i < 256;i++) {
 		if (count[i] > 0) {
 			fprintf(out, "%c  %d\n", (char)i, count[i]);
@@ -227,12 +306,35 @@ int main() {
 	}
 	fclose(out);
 
-	cout << ("Frequencies are saved to frequency.txt") << endl;
+	if (n == 0) 
+		cout << "There are no letters, frequency.txt is empty" << endl;
+	else
+		cout << ("Frequencies are saved to frequency.txt") << endl;
 
 	//builds huffman tree from table 
 
 	HuffmanTree t;
 	t.Build(chars, freqs, n);
-	t.PrintCodes();
+
+	//save codes next to input: document.txt -> document.txt.cod
+
+	string codPath = path + ".cod";
+	if (!t.SaveCodes(codPath)) {
+		cout << "Cannot save codes to file." << endl;
+		return 1;
+	}
+		cout << "Codes are saved to " << codPath << endl;
+
+	//prove the .cod file is reusable by loading it into a new tree and printing the codes
+
+	string loaded[256];
+	int total = t.LoadCodes(codPath, loaded);
+	cout << "Reloaded: " << total << " codes from the .cod file:" << endl;
+	for (int i = 0; i < 256; i++) {
+		if (loaded[i] != "") {
+			cout << (char)i << " : " << loaded[i] << endl;
+		}
+	}
+
 	return 0;
 }
