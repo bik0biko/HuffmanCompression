@@ -196,11 +196,43 @@ public:
 };
 
 int main() {
-	char chars[] = { 'a', 'b', 'c', 'd', 'e', 'f' };
-	int freqs[] = { 5, 9, 12, 13, 16, 45 };
+	//user enters sentece 
 
+	string text;
+	cout << "enter sentence";
+	getline(cin, text);
+
+	//counts every letter 
+
+	int count[256] = { 0 };
+	for (int i = 0; i < (int)text.size(); i++) {
+		if (text[i] >= 'a' && text[i] <= 'z' || text[i] >= 'A' && text[i] <= 'Z') {
+			count[(char)text[i]]++;
+		}
+
+	}
+
+	//writes frequency table + collects for tree
+	FILE* out = fopen("frequency.txt", "w");
+	char chars[256];
+	int freqs[256];
+	int n = 0;
+	for (int i = 0; i < 256;i++) {
+		if (count[i] > 0) {
+			fprintf(out, "%c  %d\n",(char)i,count[i]);
+			chars[n] = (char)i;
+			freqs[n] = count[i];
+			n++;
+		}
+	}
+	fclose(out);
+
+	cout << ("Frequencies are saved to frequency.txt") << endl;
+
+	//builds huffman tree from table 
+	
 	HuffmanTree t;
-	t.Build(chars, freqs, 6);
+	t.Build(chars, freqs, n);
 	t.PrintCodes();
 	return 0;
 }
