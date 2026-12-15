@@ -1,6 +1,7 @@
 #include <iostream>
 #include <string>
 #include <new>
+#include <cstdio>
 
 using namespace std;
 
@@ -43,7 +44,7 @@ class Heap {
 	bool hasRightChild(int p) {
 		return getRightChild(p) < size;
 	}
-	bool hasParent(int c) {		
+	bool hasParent(int c) {
 		return getParent(c) >= 0 && c > 0;
 	}
 
@@ -51,11 +52,11 @@ class Heap {
 		if (size < capacity)
 			return;
 
-		TreeNode** newArr = new (nothrow)TreeNode*[capacity * 2];
-	
+		TreeNode** newArr = new (nothrow)TreeNode * [capacity * 2];
+
 		if (newArr != nullptr) {
 			capacity *= 2;
-			
+
 			for (int i = 0; i < size; i++) {
 				newArr[i] = arr[i];
 			}
@@ -72,7 +73,7 @@ class Heap {
 
 	void heapifyUp() {
 		int index = size - 1;
-		while (hasParent(index) && arr[getParent(index)]->data > arr[index]->data){
+		while (hasParent(index) && arr[getParent(index)]->data > arr[index]->data) {
 			swap(getParent(index), index);
 			index = getParent(index);
 		}
@@ -97,7 +98,7 @@ public:
 	Heap() {
 		size = 0;
 		capacity = 10;
-		arr = new(nothrow)TreeNode*[capacity];
+		arr = new(nothrow)TreeNode * [capacity];
 	}
 
 	~Heap() {
@@ -167,6 +168,12 @@ public:
 	~HuffmanTree() { destroyTree(root); }
 
 	void Build(char chars[], int freqs[], int size) {
+		
+		// if file empty , program doesnt crash
+		if (size == 0)
+			return;
+		
+		
 		Heap h;
 
 		//one leaf per character
@@ -191,35 +198,58 @@ public:
 	}
 
 	void PrintCodes() {
+		//if file is empty
+		if (root == nullptr) {
+			cout << "File is empty." << endl;
+			return;
+		}
+		// if file contains unique character
+		if (root->left== nullptr && root->right==nullptr) {
+			cout << root->ch << "(freq: " << root->data << ")" << endl;
+			return;
+		}
+		
 		PrintCodes(root, "");
 	}
 };
 
 int main() {
-	//user enters sentece 
+	//user enterss file path 
 
-	string text;
-	cout << "enter sentence";
-	getline(cin, text);
+	string path;
+	cout << "Enter pathway of file: "<< endl;
+	getline(cin, path);
+
+	//opens file from user computer
+	FILE* in = fopen(path.c_str(), "r");
+
+	if (in == nullptr) {
+		cout << "Cant open the file" << endl;
+		return 1;
+	}
 
 	//counts every letter 
 
 	int count[256] = { 0 };
-	for (int i = 0; i < (int)text.size(); i++) {
-		if (text[i] >= 'a' && text[i] <= 'z' || text[i] >= 'A' && text[i] <= 'Z') {
-			count[(char)text[i]]++;
+	int c;
+	while (c = fgetc(in) != EOF) {
+		if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
+			count[c]++;
 		}
-
 	}
-
+	fclose(in);
 	//writes frequency table + collects for tree
 	FILE* out = fopen("frequency.txt", "w");
+	if (out == nullptr) {
+		cout << "Cant open the file" << endl;
+		return 1;
+	}
 	char chars[256];
 	int freqs[256];
 	int n = 0;
 	for (int i = 0; i < 256;i++) {
 		if (count[i] > 0) {
-			fprintf(out, "%c  %d\n",(char)i,count[i]);
+			fprintf(out, "%c  %d\n", (char)i, count[i]);
 			chars[n] = (char)i;
 			freqs[n] = count[i];
 			n++;
@@ -227,10 +257,14 @@ int main() {
 	}
 	fclose(out);
 
+	if (n == 0) {
+		cout << "There are no letters, frequency.txt is empty" << endl;
+	}
+
 	cout << ("Frequencies are saved to frequency.txt") << endl;
 
 	//builds huffman tree from table 
-	
+
 	HuffmanTree t;
 	t.Build(chars, freqs, n);
 	t.PrintCodes();
