@@ -135,12 +135,22 @@ public:
 	}
 };
 
+//shows character readably
+string CharName(int c){
+	if (c > 32 && c < 127)
+		return string(1, (char)c);
+	if (c == 32)
+		return "space";
+	return "ASCII " + to_string(c);
+}
+
 //-----Huffman tree class implementation-----
 
 
 class HuffmanTree {
 	TreeNode* root;
-	string codes[256];
+	string codes[256]; //binary codes for each character
+	long compressedBytes; //size of last file written by Encode
 
 	void destroyTree(TreeNode* recNode) {
 		if (recNode == nullptr) {
@@ -158,7 +168,7 @@ class HuffmanTree {
 
 		if (recNode->left == nullptr && recNode->right == nullptr) {
 			if (code == "") {
-				code = '0';
+				code = '0'; //only one character in the file
 			}
 
 			codes[(unsigned char)recNode->ch] = code;
@@ -169,7 +179,10 @@ class HuffmanTree {
 	}
 
 public:
-	HuffmanTree() { root = nullptr; }
+	HuffmanTree() { 
+		root = nullptr;
+		compressedBytes = 0;
+	}
 	~HuffmanTree() { destroyTree(root); }
 
 	void Build(char chars[], int freqs[], int size) {
@@ -218,12 +231,67 @@ public:
 			cout << "Nothing to encode." << endl;
 	}
 
+	//Encode the input file into .com file
+	//Bits are packed 8 per byte, last byte padded with 0 bits
+	//Returns number of padding bits (0-7), or -1 if file cannot be opened
+	int Encode(string& inPath, string& comPath) {
+		FILE* in = fopen(inPath.c_str(), "rb");
+		if (in == nullptr)
+			return -1;
+
+		FILE* out = fopen(comPath.c_str(), "wb");	//binary mode: no new line translation
+		if (out == nullptr) {
+			fclose(in);
+			return -1;
+		}
+
+		unsigned char current = 0;	//byte being filled
+		int bitsUsed = 0;	//how many bits are 'current' are filled
+		compressedBytes = 0;
+
+		int c;
+		while ((c = fgetc(in)) != EOF) {
+			string& code = codes[c];
+			for (int i = 0; i < (int)code.size(); i++) {
+				current = (unsigned char)((current << 1) | (code[i] - '0'));
+				bitsUsed++;
+
+				if (bitsUsed == 8) {
+					fputc(current, out);
+					compressedBytes++;
+					current = 0;
+					bitsUsed = 0;
+				}
+			}
+		}
+
+		//final incomplete byte: shift bits to left and pad the rest with 0s
+		int padBits = 0;
+		if (bitsUsed > 0) {
+			padBits = 8 - bitsUsed;
+			current = (unsigned char)(current << padBits);
+			fputc(current, out);
+			compressedBytes++;
+		}
+
+		fclose(in);
+		fclose(out);
+		return padBits;
+	}
+
+	long GetCompressedSize() {
+		return compressedBytes;
+	}
+
+
 	//Save the codes. one line per character, format: <ASCII code> <binary code>
 
-	bool SaveCodes(string& codPath) {
+	bool SaveCodes(string& codPath, int padBits) {
 		FILE* f = fopen(codPath.c_str(), "w");
 		if (f == nullptr)
 			return false;
+
+		fprintf(f, "%d\n", padBits);
 
 		for (int i = 0; i < 256; i++) {
 			if (codes[i] != "") {
@@ -236,10 +304,15 @@ public:
 
 	//read a .cod file and load the codes into the codes array.
 	//returns number of codes loaded, or -1 if file cannot be opened
-	int LoadCodes(string& codPath, string codes[256]) {
+	int LoadCodes(string& codPath, string codes[256], int& padBits) {
 		FILE* f = fopen(codPath.c_str(), "r");
 		if (f == nullptr)
 			return -1;
+
+		if (fscanf(f, "%d", &padBits) != 1) {
+			fclose(f);
+			return -1;
+		}
 
 		for (int i = 0; i < 256; i++)
 			codes[i] = "";
@@ -265,6 +338,11 @@ int main() {
 	cout << "Enter pathway of file: " << endl;
 	getline(cin, path);
 
+	//remove quotes if user added them
+	if (path.size() >= 2 && path[0] == '"' && path[path.size() - 1] == '"') {
+		path = path.substr(1, path.size() - 2);
+	}
+
 	//opens file from user computer
 	FILE* in = fopen(path.c_str(), "r");
 
@@ -275,12 +353,12 @@ int main() {
 
 	//counts every letter 
 
-	int count[256] = { 0 };
+	int freqCount[256] = { 0 };
 	int c;
+	long total = 0;
 	while ((c = fgetc(in)) != EOF) {
-		if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
-			count[c]++;
-		}
+			freqCount[c]++;
+			total++;
 	}
 	fclose(in);
 
@@ -297,10 +375,10 @@ int main() {
 	int n = 0;
 
 	for (int i = 0; i < 256;i++) {
-		if (count[i] > 0) {
-			fprintf(out, "%c  %d\n", (char)i, count[i]);
+		if (freqCount[i] > 0) {
+			fprintf(out, "%s  %d\n", CharName(i).c_str(), freqCount[i]);
 			chars[n] = (char)i;
-			freqs[n] = count[i];
+			freqs[n] = freqCount[i];
 			n++;
 		}
 	}
@@ -316,23 +394,40 @@ int main() {
 	HuffmanTree t;
 	t.Build(chars, freqs, n);
 
+	//encode file: document.txt -> document.txt.com
+
+	string comPath = path + ".com";
+	int padBits = t.Encode(path, comPath);
+	if (padBits < 0) {
+		cout << "Cannot create the compressed file." << endl;
+		return 1;
+	}
+	cout << "Compressed file saved to " << comPath << endl;
+
 	//save codes next to input: document.txt -> document.txt.cod
 
 	string codPath = path + ".cod";
-	if (!t.SaveCodes(codPath)) {
+	if (!t.SaveCodes(codPath, padBits)) {
 		cout << "Cannot save codes to file." << endl;
 		return 1;
 	}
 	cout << "Codes are saved to " << codPath << endl;
 
+	//compare sizes
+	cout << "Original size:   " << total << " bytes" << endl;
+	cout << "Compressed size: " << t.GetCompressedSize() << " bytes" << endl;
+	cout << "Padding bits in last byte: " << padBits << endl << endl;
+
+
 	//prove the .cod file is reusable by loading it into a new tree and printing the codes
 
 	string loaded[256];
-	int total = t.LoadCodes(codPath, loaded);
-	cout << "Reloaded: " << total << " codes from the .cod file:" << endl;
+	int loadedPad = 0;
+	int count = t.LoadCodes(codPath, loaded, loadedPad);
+	cout << "Reloaded: " << count << " codes from the .cod file (padding = " << loadedPad << "):" << endl;
 	for (int i = 0; i < 256; i++) {
 		if (loaded[i] != "") {
-			cout << (char)i << " : " << loaded[i] << endl;
+			cout << CharName(i) << " : " << loaded[i] << endl;
 		}
 	}
 
