@@ -136,7 +136,7 @@ public:
 };
 
 //shows character readably
-string CharName(int c){
+string CharName(int c) {
 	if (c > 32 && c < 127)
 		return string(1, (char)c);
 	if (c == 32)
@@ -186,7 +186,7 @@ class HuffmanTree {
 	}
 
 public:
-	HuffmanTree() { 
+	HuffmanTree() {
 		root = nullptr;
 		compressedBytes = 0;
 	}
@@ -349,7 +349,7 @@ void DestroyDecodeTree(TreeNode* recNode) {
 
 //Decompress: document.txt.com + documenmt.txt.cod -> document.txt
 //Only .com and .cod files are needed to decompress, original file is not needed
-int Decompressfile() {
+int DecompressFile() {
 	string path;
 	cout << "Enter pathway of .com file to decompress: " << endl;
 	getline(cin, path);
@@ -389,7 +389,7 @@ int Decompressfile() {
 	}
 
 	//Replace existing file with users permission
-	FILE* Exist=fopen(ogPath.c_str(), "rb");
+	FILE* Exist = fopen(ogPath.c_str(), "rb");
 	if (Exist != nullptr) {
 		fclose(Exist);
 		cout << "File " << ogPath << " already exists. Do you want to overwrite it? (y/n): ";
@@ -417,7 +417,7 @@ int Decompressfile() {
 				break;
 			}
 			TreeNode** next = (bit == '0') ? &current->left : &current->right;
-			if (*next == nullptr) 
+			if (*next == nullptr)
 				*next = new TreeNode();
 			current = *next;
 		}
@@ -478,11 +478,7 @@ int Decompressfile() {
 	return 0;
 }
 
-
-
-
-
-int main() {
+int CompressFile() {
 	//ask for file path and open file
 
 	string path;
@@ -505,8 +501,8 @@ int main() {
 	int c;
 	long total = 0;
 	while ((c = fgetc(in)) != EOF) {
-			freqCount[c]++;
-			total++;
+		freqCount[c]++;
+		total++;
 	}
 	fclose(in);
 
@@ -580,4 +576,32 @@ int main() {
 	}
 
 	return 0;
+}
+
+
+int main() {
+	string choice;
+
+	while (1) {
+		printf("\n\n");
+		cout << "==============================================================" << endl;
+		cout << "  Huffman Compression" << endl;
+		cout << "==============================================================" << endl;
+		cout << "1) Compress file" << endl;
+		cout << "2) Decompress a .com file" << endl;
+		cout << "3) Exit" << endl;
+		cout << "Choice: ";
+		getline(cin, choice);
+
+		if (choice == "1")
+			CompressFile();
+		else if (choice == "2")
+			DecompressFile();
+		else if (choice == "3")
+			return 0;
+		else {
+			cout << "Invalid choice." << endl;
+			return 1;
+		}
+	}
 }
