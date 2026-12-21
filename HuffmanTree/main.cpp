@@ -144,6 +144,7 @@ string CharName(int c) {
 	return "ASCII " + to_string(c);
 }
 
+//removes the quotes from Windows adds with "Copy as path"
 string CleanPath(string path) {
 	//remove quotes if user added them
 	if (path.size() >= 2 && path[0] == '"' && path[path.size() - 1] == '"')
@@ -349,12 +350,7 @@ void DestroyDecodeTree(TreeNode* recNode) {
 
 //Decompress: document.txt.com + documenmt.txt.cod -> document.txt
 //Only .com and .cod files are needed to decompress, original file is not needed
-int DecompressFile() {
-	string path;
-	cout << "Enter pathway of .com file to decompress: " << endl;
-	getline(cin, path);
-	path = CleanPath(path);
-
+int DecompressFile(string path) {
 	//Checks if file is .com
 	if (path.size() < 4 || path.substr(path.length() - 4) != ".com") {
 		cout << "Invalid file format. Please select a .com file." << endl;
@@ -478,15 +474,7 @@ int DecompressFile() {
 	return 0;
 }
 
-int CompressFile() {
-	//ask for file path and open file
-
-	string path;
-	cout << "Enter pathway of file: " << endl;
-	getline(cin, path);
-
-	path = CleanPath(path);
-
+int CompressFile(string path) {
 	//opens file from user computer
 	FILE* in = fopen(path.c_str(), "r");
 
@@ -578,30 +566,49 @@ int CompressFile() {
 	return 0;
 }
 
+void PrintUsage() {
+	cout << "Usage: " << endl;
+	cout << "  Application.exe -c inputfile		compress inputfile (creates inputfile.com and inputfile.cod)" << endl;
+	cout << "  Application.exe -d filename		decompress filename (a. com file, uses its .cod file)" << endl;
+}
 
-int main() {
+int main(int argc, char* argv[]) {
+	//command line mode: Application.exe -c inputfile	/	Application.exe -d filename
+	if (argc > 1) {
+		string option = argv[1];
+
+		if (argc == 3 && option == "-c") 
+			return CompressFile(CleanPath(argv[2]));
+		if (argc == 3 && option == "-d")
+			return DecompressFile(CleanPath(argv[2]));
+
+		PrintUsage();
+		return 1;
+	}
+	
+
+	//ask user with simple menu
 	string choice;
-
-	while (1) {
 		printf("\n\n");
 		cout << "==============================================================" << endl;
 		cout << "  Huffman Compression" << endl;
 		cout << "==============================================================" << endl;
 		cout << "1) Compress file" << endl;
 		cout << "2) Decompress a .com file" << endl;
-		cout << "3) Exit" << endl;
-		cout << "Choice: ";
 		getline(cin, choice);
 
-		if (choice == "1")
-			CompressFile();
-		else if (choice == "2")
-			DecompressFile();
-		else if (choice == "3")
-			return 0;
-		else {
-			cout << "Invalid choice." << endl;
-			return 1;
+		string path;
+		if (choice == "1") {
+			cout << "Enter pathway of file: " << endl;
+			getline(cin, path);
+			return CompressFile(CleanPath(path));
 		}
-	}
+		if (choice == "2") {
+			cout << "Enter pathway of .com file: " << endl;
+			getline(cin, path);
+			return DecompressFile(CleanPath(path));
+		}
+
+		cout << "Invalid choice." << endl;
+		return 1;
 }
