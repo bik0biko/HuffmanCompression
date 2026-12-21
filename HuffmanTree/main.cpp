@@ -311,7 +311,7 @@ public:
 
 	//read a .cod file and load the codes into the codes array.
 	//returns number of codes loaded, or -1 if file cannot be opened
-	int LoadCodes(string& codPath, string codes[256], int& padBits) {
+	static int LoadCodes(string& codPath, string codes[256], int& padBits) {
 		FILE* f = fopen(codPath.c_str(), "r");
 		if (f == nullptr)
 			return -1;
@@ -337,6 +337,150 @@ public:
 		return loaded;
 	}
 };
+void DestroyDecodeTree(TreeNode* recNode) {
+	if (recNode == nullptr) {
+		return;
+	}
+	DestroyDecodeTree(recNode->left);
+	DestroyDecodeTree(recNode->right);
+	delete recNode;
+}
+
+
+//Decompress: document.txt.com + documenmt.txt.cod -> document.txt
+//Only .com and .cod files are needed to decompress, original file is not needed
+int Decompressfile() {
+	string path;
+	cout << "Enter pathway of .com file to decompress: " << endl;
+	getline(cin, path);
+	path = CleanPath(path);
+
+	//Checks if file is .com
+	if (path.size() < 4 || path.substr(path.length() - 4) != ".com") {
+		cout << "Invalid file format. Please select a .com file." << endl;
+		return 1;
+	}
+	string ogPath = path.substr(0, path.length() - 4);
+	string codPath = ogPath + ".cod";
+
+	//Reads padding + codes from .cod file
+	string codes[256];
+	int padBits = 0;
+	int loaded = HuffmanTree::LoadCodes(codPath, codes, padBits);
+	if (loaded < 0) {
+		cout << "Cannot open .cod file." << endl;
+		return 1;
+	}
+
+	//open compressed file and get its size
+	FILE* in = fopen(path.c_str(), "rb");
+	if (in == nullptr) {
+		cout << "Cannot open .com file." << endl;
+		return 1;
+	}
+
+	fseek(in, 0, SEEK_END);	//move to end of file
+	long size = ftell(in);//get size of file in bytes
+	fseek(in, 0, SEEK_SET);//move back to beginning of file
+	if (size > 0 && loaded == 0) {
+		cout << "No codes in .cod file, cannot decompress." << endl;
+		fclose(in);
+		return 1;
+	}
+
+	//Replace existing file with users permission
+	FILE* Exist=fopen(ogPath.c_str(), "rb");
+	if (Exist != nullptr) {
+		fclose(Exist);
+		cout << "File " << ogPath << " already exists. Do you want to overwrite it? (y/n): ";
+		char choice;
+		cin >> choice;
+		cin.ignore(); // Clear the newline character from the input buffer
+		if (choice != 'y' && choice != 'Y') {
+			cout << "Decompression cancelled." << endl;
+			fclose(in);
+			return 1;
+		}
+	}
+
+	//Rebuild the tree from codes
+	TreeNode* root = new TreeNode();
+	bool check = true;
+	for (int i = 0;i < 256 && check;i++) {
+		if (codes[i] == "")
+			continue;
+		TreeNode* current = root;
+		for (int m = 0;m < (int)codes[i].size();m++) {
+			char bit = codes[i][m];
+			if (bit != '0' && bit != '1') {
+				check = false;
+				break;
+			}
+			TreeNode** next = (bit == '0') ? &current->left : &current->right;
+			if (*next == nullptr) 
+				*next = new TreeNode();
+			current = *next;
+		}
+		current->ch = (char)i;
+
+	}
+	//decode into temporary file , so file does not destroy existing file
+	string tempPath = ogPath + ".tmp";
+	FILE* out = fopen(tempPath.c_str(), "wb");
+	if (out == nullptr) {
+		cout << "Cannot create temporary file." << endl;
+		fclose(in);
+		DestroyDecodeTree(root);
+		return 1;
+	}
+	TreeNode* current = root;
+	long bytesWritten = 0;
+	for (long i = 0;i < size && check;i++) {
+		int byte = fgetc(in);
+		//ignore padding bits in last byte
+		int bitsToRead = (i == size - 1) ? 8 - padBits : 8;
+		for (int x = 0;x < bitsToRead;x++) {
+			int bit = (byte >> (7 - x)) & 1;
+			current = (bit == 0) ? current->left : current->right;
+			if (current == nullptr) { //path does not exist in tree
+				check = false;
+				break;
+			}
+			if (current->left == nullptr && current->right == nullptr) { //leaf node
+				fputc(current->ch, out);
+				current = root;
+				bytesWritten++;
+			}
+		}
+
+	}
+	if (current != root) {
+		check = false; //incomplete code at the end
+	}
+	fclose(in);
+	fclose(out);
+	DestroyDecodeTree(root);
+
+	if (!check) {
+		remove(tempPath.c_str());
+		cout << "Decompression failed: invalid compressed data or codes." << endl;
+		return 1;
+	}
+
+	//replace existing file with temporary file
+	remove(ogPath.c_str());
+	if (rename(tempPath.c_str(), ogPath.c_str()) != 0) { //make sure remove is successful before renaming
+		cout << "Cannot rename temporary file to original file name." << endl;
+		return 1;
+	}
+
+	cout << "Decompressed " << bytesWritten << " bytes to " << ogPath << endl;
+	return 0;
+}
+
+
+
+
 
 int main() {
 	//ask for file path and open file
