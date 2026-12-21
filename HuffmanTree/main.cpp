@@ -253,7 +253,7 @@ public:
 		}
 
 		unsigned char current = 0;	//byte being filled
-		int bitsUsed = 0;	//how many bits are 'current' are filled
+		int bitsUsed = 0;	//how many bits in 'current' are filled
 		compressedBytes = 0;
 
 		int c;
@@ -344,6 +344,8 @@ int main() {
 	string path;
 	cout << "Enter pathway of file: " << endl;
 	getline(cin, path);
+
+	path = CleanPath(path);
 
 	//opens file from user computer
 	FILE* in = fopen(path.c_str(), "r");
