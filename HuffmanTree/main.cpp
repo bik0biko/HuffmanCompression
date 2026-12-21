@@ -144,6 +144,13 @@ string CharName(int c){
 	return "ASCII " + to_string(c);
 }
 
+string CleanPath(string path) {
+	//remove quotes if user added them
+	if (path.size() >= 2 && path[0] == '"' && path[path.size() - 1] == '"')
+		path = path.substr(1, path.size() - 2);
+	return path;
+}
+
 //-----Huffman tree class implementation-----
 
 
@@ -337,11 +344,6 @@ int main() {
 	string path;
 	cout << "Enter pathway of file: " << endl;
 	getline(cin, path);
-
-	//remove quotes if user added them
-	if (path.size() >= 2 && path[0] == '"' && path[path.size() - 1] == '"') {
-		path = path.substr(1, path.size() - 2);
-	}
 
 	//opens file from user computer
 	FILE* in = fopen(path.c_str(), "r");
