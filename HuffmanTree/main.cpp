@@ -555,12 +555,7 @@ bool DecodeRound(string& inPath, string& outPath, RoundInfo& info, long& inSize,
 
 //Decompress: document.txt.com + documenmt.txt.cod -> document.txt
 //Only .com and .cod files are needed to decompress, original file is not needed
-int DecompressFile() {
-	string path;
-	cout << "Enter pathway of the .com file: " << endl;
-	getline(cin, path);
-	path = CleanPath(path);
-	
+int DecompressFile(string path) {
 	//Checks if file is .com
 	if (path.size() <= 4 || path.substr(path.length() - 4) != ".com") {
 		cout << "Invalid file format. Please select a .com file." << endl;
@@ -643,14 +638,7 @@ int DecompressFile() {
 //Compress document.txt -> document.txt.com + document.txt.cod
 //Round 1 is the normal Huffman compression, then the result is compressed again automatically
 //up to maxRounds rounds in total. Every extra round is only kept if the file becomes smaller 
-int CompressFile() {
-	//ask for file path
-
-	string path;
-	cout << "Enter pathway of file: " << endl;
-	getline(cin, path);
-	path = CleanPath(path);
-	
+int CompressFile(string path) {
 	//opens file from user computer
 	FILE* test = fopen(path.c_str(), "rb");
 
@@ -704,7 +692,7 @@ int CompressFile() {
 			reachedMax = true;
 	}
 	if (reachedMax)
-		cout << "Reached maximum of " << maxRounds << "rounds." << endl;
+		cout << "Reached maximum of " << maxRounds << " rounds." << endl;
 
 	//the result of the last successful round becomes document.txt.com
 	string comPath = path + ".com";
@@ -748,8 +736,30 @@ int CompressFile() {
 	return 0;
 }
 
-int main() {
-	//ask user with simple menu
+void PrintUsage() {
+	cout << "Usage:" << endl;
+	cout << " HuffmanTree.exe -c inputfile		compress inputfile (creates inputfile.com and inputfile.cod)" << endl;
+	cout << " HuffmanTree.exe -d filename.com	decompress filename.com (uses filename.cod, creates filename)" << endl;
+	cout << "Run without arguments to use the menu." << endl;	
+}
+
+int main(int argc, char* argv[]) {
+	//command line mode: HuffmanTree.exe -c inputfile / HuffmanTree.exe -d filename.com
+	if (argc > 1) {
+		string option = argv[1];
+
+		if (argc == 3 && option == "-c") {
+			return CompressFile(CleanPath(argv[2]));
+		}
+		if (argc == 3 && option == "-d") {
+			return DecompressFile(CleanPath(argv[2]));
+		}
+
+		PrintUsage();
+		return 1;
+	}
+	
+	//no arguments: ask user with simple menu
 	string choice;
 	while (1) {
 		printf("\n\n");
@@ -759,22 +769,25 @@ int main() {
 		cout << "1) Compress file" << endl;
 		cout << "2) Decompress a .com file" << endl;
 		cout << "3) Exit" << endl;
-		cout << "Choose :";
+		cout << "Choose: ";
 		getline(cin, choice);
 
 		string path;
 		if (choice == "1") {
-			CompressFile();
+			cout << "Enter pathway of file: " << endl;
+			getline(cin, path);
+			CompressFile(CleanPath(path));
 		}
 		else if (choice == "2") {
-			DecompressFile();
+			cout << "Enter pathway of file: " << endl;
+			getline(cin, path);
+			DecompressFile(CleanPath(path));
 		}
 		else if (choice == "3") {
 			return 0;
 		}
 		else {
 			cout << "Invalid choice." << endl;
-			return 1;
 		}
 	}
 }
