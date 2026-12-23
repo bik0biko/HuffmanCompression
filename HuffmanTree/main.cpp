@@ -291,53 +291,15 @@ public:
 		return compressedBytes;
 	}
 
-
-	//Save the codes. one line per character, format: <ASCII code> <binary code>
-
-	bool SaveCodes(string& codPath, int padBits) {
-		FILE* f = fopen(codPath.c_str(), "w");
-		if (f == nullptr)
-			return false;
-
-		fprintf(f, "%d\n", padBits);
-
+	//gives a copy of the codes (used to remember them for .cod file)
+	void CopyCodes(string out[256]) {
 		for (int i = 0; i < 256; i++) {
-			if (codes[i] != "") {
-				fprintf(f, "%d %s\n", i, codes[i].c_str());
-			}
+			out[i] = codes[i];
 		}
-		fclose(f);
-		return true;
-	}
-
-	//read a .cod file and load the codes into the codes array.
-	//returns number of codes loaded, or -1 if file cannot be opened
-	static int LoadCodes(string& codPath, string codes[256], int& padBits) {
-		FILE* f = fopen(codPath.c_str(), "r");
-		if (f == nullptr)
-			return -1;
-
-		if (fscanf(f, "%d", &padBits) != 1) {
-			fclose(f);
-			return -1;
-		}
-
-		for (int i = 0; i < 256; i++)
-			codes[i] = "";
-
-		int loaded = 0;
-		int ascii;
-		char bits[300];
-		while (fscanf(f, "%d %299s\n", &ascii, bits) == 2) {
-			if (ascii >= 0 && ascii < 256) {
-				codes[ascii] = bits;
-				loaded++;
-			}
-		}
-		fclose(f);
-		return loaded;
 	}
 };
+
+//free decoding tree
 void DestroyDecodeTree(TreeNode* recNode) {
 	if (recNode == nullptr) {
 		return;
@@ -347,42 +309,281 @@ void DestroyDecodeTree(TreeNode* recNode) {
 	delete recNode;
 }
 
+//-----Compression Rounds-----
+
+//the file is compressed again and again, by a maximum 5 times
+const int maxRounds = 5;
+
+//everything needed to reverse ONE compression round
+struct RoundInfo {
+	int padBits;	//padding bits in the last byte of this round's output
+	string codes[256];	//codes[c] = binary code used for the byte c in this round
+
+	RoundInfo() {
+		padBits = 0;
+	}
+};
+
+//Save all rounds in the .cod file 
+//First line: number of rounds. Then for each round, in order they were applied:
+//	"<padding bits> <number of codes>" followed by one line per code: "<ASCII code> <binary code>"
+bool SaveRounds(string& codPath, RoundInfo rounds[], int roundCount) {
+	FILE* f = fopen(codPath.c_str(), "w");
+	if (f == nullptr)
+		return false;
+
+	fprintf(f, "%d\n", roundCount);
+
+	for (int r = 0; r < roundCount; r++) {
+		int numCodes = 0;
+		for (int i = 0; i < 256; i++) {
+			if (rounds[r].codes[i] != "")
+				numCodes++;
+		}
+		
+		fprintf(f, "%d %d\n", rounds[r].padBits, numCodes);
+		for (int i = 0; i < 256; i++)
+			if (rounds[r].codes[i] != "")
+				fprintf(f, "%d %s\n", i, rounds[r].codes[i].c_str());
+	}
+	fclose(f);
+	return true;
+}
+
+//Read .cod file. Returns false if it cannot be opened or is damaged
+bool LoadRounds(string& codPath, RoundInfo rounds[], int& roundCount) {
+	FILE* f = fopen(codPath.c_str(), "r");
+	if (f == nullptr)
+		return false;
+
+	roundCount = 0;
+	int count = 0;
+	if (fscanf(f, "%d", &count) != 1 || count < 1 || count > maxRounds) {
+		fclose(f);
+		return false;
+	}
+
+	for (int r = 0; r < count; r++) {
+		RoundInfo info;
+		int numCodes = 0;
+		if (fscanf(f, "%d %d", &info.padBits, &numCodes) != 2 || info.padBits < 0 || info.padBits > 7 || numCodes < 0 || numCodes > 256) {
+			fclose(f);
+			return false;
+		}
+
+		for (int k = 0; k < numCodes; k++) {
+			int ascii;
+			char bits[300];
+			if (fscanf(f, "%d %299s", &ascii, bits) != 2 || ascii < 0 || ascii > 255) {
+				fclose(f);
+				return false;
+			}
+			info.codes[ascii] = bits;
+		}
+		rounds[roundCount++] = info;
+	}
+	fclose(f);
+	return true;
+}
+
+//count how often every byte occurs in a file, returns false if the file cannot be opened
+bool CountFrequencies(string& path, int freq[256], long& total) {
+	FILE* in = fopen(path.c_str(), "rb");
+	if (in == nullptr)
+		return false;
+
+	for (int i = 0; i < 256; i++)
+		freq[i] = 0;
+	total = 0;
+
+	int c;
+	while ((c = fgetc(in)) != EOF) {
+		freq[c]++;
+		total++;
+	}
+	fclose(in);
+	return true;
+}
+
+//ONE Huffman compression round: inPath -> outPath
+//Fills 'info' with what is needed to reverse the round and gives the sizes in bytes 
+bool CompressRound(string& inPath, string& outPath, RoundInfo& info, long& inSize, long& outSize, bool saveFrequencies) {
+	int freqCount[256];
+	if (!CountFrequencies(inPath, freqCount, inSize)) {
+		cout << "Cant open " << inPath << endl;
+		return false;
+	}
+
+	//Collects the table for the tree (and writes frequency.txt in the first round)
+	FILE* out = nullptr;
+	if (saveFrequencies) {
+		out = fopen("frequency.txt", "w");
+		if (out == nullptr) {
+			cout << "Could not create frequency.txt" << endl;
+			return false;
+		}
+	}
+
+	char chars[256];
+	int freqs[256];
+	int n = 0;
+
+	for (int i = 0; i < 256; i++) {
+		if (freqCount[i] > 0) {
+			if (out != nullptr)
+				fprintf(out, "%s %d\n", CharName(i).c_str(), freqCount[i]);
+			chars[n] = (char)i;
+			freqs[n] = freqCount[i];
+			n++;
+		}
+	}
+	if (out != nullptr) {
+		fclose(out);
+		if (n == 0)
+			cout << "The file is empty, frequency.txt is empty" << endl;
+		else
+			cout << "Frequencies are saved to frequency.txt" << endl;
+	}
+
+	//builds Huffman tree from the table and encodes the file
+	HuffmanTree t;
+	t.Build(chars, freqs, n);
+
+	string in = inPath;
+	string comOut = outPath;
+	int padBits = t.Encode(in, comOut);
+	if (padBits < 0) {
+		cout << "Cannot create " << outPath << endl;
+		return false;
+	}
+
+	info.padBits = padBits;
+	t.CopyCodes(info.codes);
+	outSize = t.GetCompressedSize();
+	return true;
+}
+
+//Reverse ONE round: reads inPath, decodes it with the codes of 'info' and writes outPath
+//Returns false (and says why) if a file cannot be used or the data does not match the codes 
+bool DecodeRound(string& inPath, string& outPath, RoundInfo& info, long& inSize, long& written) {
+	written = 0;
+
+	//open the file and get its size
+	FILE* in = fopen(inPath.c_str(), "rb");
+	if (in == nullptr) {
+		cout << "Cannot open " << inPath << endl;
+		return false;
+	}
+	fseek(in, 0, SEEK_END);
+	inSize = ftell(in);
+	fseek(in, 0, SEEK_SET);
+
+	//rebuild the Huffman tree from the codes: 0 = left, 1 = right
+	TreeNode* root = new TreeNode();
+	bool ok = true;
+	int numCodes = 0;
+	for (int i = 0; i < 256 && ok; i++) {
+		if (info.codes[i] == "")
+			continue;
+
+		numCodes++;
+		TreeNode* node = root;
+		for (int k = 0; k < (int)info.codes[i].size(); k++) {
+			char bit = info.codes[i][k];
+			if (bit != '0' && bit != '1') {
+				ok = false;
+				break;
+			}
+			TreeNode** next = (bit == '0') ? &node->left : &node->right;
+			if (*next == nullptr)
+				*next = new TreeNode();
+			node = *next;
+		}
+		node->ch = (char)i;
+	}
+
+	if (inSize > 0 && numCodes == 0) {
+		cout << "The .cod file has no codes for a round, cannot decompress" << endl;
+		ok = false;
+	}
+
+	FILE* out = fopen(outPath.c_str(), "wb");
+	if (out == nullptr) {
+		cout << "Cannot create " << outPath << endl;
+		DestroyDecodeTree(root);
+		fclose(in);
+		return false;
+	}
+
+	//decode bit by bit 
+	TreeNode* node = root;
+	for (long b = 0; b < inSize && ok; b++) {
+		int byte = fgetc(in);
+
+		//last byte contains padding bits that must be ignored
+		int bitsInByte = 8;
+		if (b == inSize - 1)
+			bitsInByte = 8 - info.padBits;
+
+		for (int k = 0; k < bitsInByte; k++) {
+			int bit = (byte >> (7 - k)) & 1;
+			node = bit ? node->right : node->left;
+
+			if (node == nullptr) {	//path does not exist in tree
+				ok = false;
+				break;
+			}
+			if (node->left == nullptr && node->right == nullptr) {	//reached leaf
+				fputc((unsigned char)node->ch, out);
+				written++;
+				node = root;
+			}
+		}
+	}
+
+	if (node != root)	//ended in the middle of a code
+		ok = false;
+
+	fclose(in);
+	fclose(out);
+	DestroyDecodeTree(root);
+
+	if (!ok)
+		cout << "The .com or .cod file is damaged" << endl;
+	return ok;
+}
 
 //Decompress: document.txt.com + documenmt.txt.cod -> document.txt
 //Only .com and .cod files are needed to decompress, original file is not needed
-int DecompressFile(string path) {
+int DecompressFile() {
+	string path;
+	cout << "Enter pathway of the .com file: " << endl;
+	getline(cin, path);
+	path = CleanPath(path);
+	
 	//Checks if file is .com
-	if (path.size() < 4 || path.substr(path.length() - 4) != ".com") {
+	if (path.size() <= 4 || path.substr(path.length() - 4) != ".com") {
 		cout << "Invalid file format. Please select a .com file." << endl;
 		return 1;
 	}
 	string ogPath = path.substr(0, path.length() - 4);
 	string codPath = ogPath + ".cod";
 
-	//Reads padding + codes from .cod file
-	string codes[256];
-	int padBits = 0;
-	int loaded = HuffmanTree::LoadCodes(codPath, codes, padBits);
-	if (loaded < 0) {
-		cout << "Cannot open .cod file." << endl;
+	//Reads number of rounds + the codes of every round in the .cod file
+	RoundInfo rounds[maxRounds];
+	int numRounds = 0;
+	if (!LoadRounds(codPath, rounds, numRounds)) {
+		cout << "Cannot read " << codPath << " (missing or damaged)" << endl;
 		return 1;
 	}
 
 	//open compressed file and get its size
-	FILE* in = fopen(path.c_str(), "rb");
-	if (in == nullptr) {
+	FILE* test = fopen(path.c_str(), "rb");
+	if (test == nullptr) {
 		cout << "Cannot open .com file." << endl;
 		return 1;
 	}
-
-	fseek(in, 0, SEEK_END);	//move to end of file
-	long size = ftell(in);//get size of file in bytes
-	fseek(in, 0, SEEK_SET);//move back to beginning of file
-	if (size > 0 && loaded == 0) {
-		cout << "No codes in .cod file, cannot decompress." << endl;
-		fclose(in);
-		return 1;
-	}
+	fclose(test);
 
 	//Replace existing file with users permission
 	FILE* Exist = fopen(ogPath.c_str(), "rb");
@@ -394,221 +595,186 @@ int DecompressFile(string path) {
 		cin.ignore(); // Clear the newline character from the input buffer
 		if (choice != 'y' && choice != 'Y') {
 			cout << "Decompression cancelled." << endl;
-			fclose(in);
 			return 1;
 		}
 	}
 
-	//Rebuild the tree from codes
-	TreeNode* root = new TreeNode();
-	bool check = true;
-	for (int i = 0;i < 256 && check;i++) {
-		if (codes[i] == "")
-			continue;
-		TreeNode* current = root;
-		for (int m = 0;m < (int)codes[i].size();m++) {
-			char bit = codes[i][m];
-			if (bit != '0' && bit != '1') {
-				check = false;
-				break;
-			}
-			TreeNode** next = (bit == '0') ? &current->left : &current->right;
-			if (*next == nullptr)
-				*next = new TreeNode();
-			current = *next;
+	//undo the rounds from the last one to the first one 
+	//Every step is written to a temp file, so failure never destroys an existing file
+	cout << "The file was compressed in " << numRounds << " round(s). Reversing them..." << endl;
+
+	string current = path; //file that is decoded next
+	long written = 0;
+	bool ok = true;
+
+	for (int r = numRounds; r >= 1 && ok; r--) {
+		string target = (r == 1) ? ogPath + ".tmp" : ogPath + ".undo" + to_string(r) + ".tmp";
+		long inSize = 0;
+
+		ok = DecodeRound(current, target, rounds[r - 1], inSize, written);
+
+		if (current != path)	//the result of the previous step is no longer needed
+			remove(current.c_str());
+
+		if (!ok) {
+			remove(target.c_str());
+			break;
 		}
-		current->ch = (char)i;
+		cout << " Undid round " << r << ": " << inSize << " -> " << written << " bytes" << endl;
+		current = target;
+	}
 
-	}
-	//decode into temporary file , so file does not destroy existing file
-	string tempPath = ogPath + ".tmp";
-	FILE* out = fopen(tempPath.c_str(), "wb");
-	if (out == nullptr) {
-		cout << "Cannot create temporary file." << endl;
-		fclose(in);
-		DestroyDecodeTree(root);
-		return 1;
-	}
-	TreeNode* current = root;
-	long bytesWritten = 0;
-	for (long i = 0;i < size && check;i++) {
-		int byte = fgetc(in);
-		//ignore padding bits in last byte
-		int bitsToRead = (i == size - 1) ? 8 - padBits : 8;
-		for (int x = 0;x < bitsToRead;x++) {
-			int bit = (byte >> (7 - x)) & 1;
-			current = (bit == 0) ? current->left : current->right;
-			if (current == nullptr) { //path does not exist in tree
-				check = false;
-				break;
-			}
-			if (current->left == nullptr && current->right == nullptr) { //leaf node
-				fputc(current->ch, out);
-				current = root;
-				bytesWritten++;
-			}
-		}
-
-	}
-	if (current != root) {
-		check = false; //incomplete code at the end
-	}
-	fclose(in);
-	fclose(out);
-	DestroyDecodeTree(root);
-
-	if (!check) {
-		remove(tempPath.c_str());
-		cout << "Decompression failed: invalid compressed data or codes." << endl;
+	if (!ok) {
+		cout << "Decompression failed" << endl;
 		return 1;
 	}
 
-	//replace existing file with temporary file
+	// the last temp file becomes the original file name 
 	remove(ogPath.c_str());
-	if (rename(tempPath.c_str(), ogPath.c_str()) != 0) { //make sure remove is successful before renaming
-		cout << "Cannot rename temporary file to original file name." << endl;
+	if (rename(current.c_str(), ogPath.c_str()) != 0) {
+		cout << "Could not save " << ogPath << endl;
 		return 1;
 	}
 
-	cout << "Decompressed " << bytesWritten << " bytes to " << ogPath << endl;
+	cout << "Decompressed " << written << " bytes to " << ogPath << endl;
 	return 0;
-}
+ }
 
-int CompressFile(string path) {
+//Compress document.txt -> document.txt.com + document.txt.cod
+//Round 1 is the normal Huffman compression, then the result is compressed again automatically
+//up to maxRounds rounds in total. Every extra round is only kept if the file becomes smaller 
+int CompressFile() {
+	//ask for file path
+
+	string path;
+	cout << "Enter pathway of file: " << endl;
+	getline(cin, path);
+	path = CleanPath(path);
+	
 	//opens file from user computer
-	FILE* in = fopen(path.c_str(), "r");
+	FILE* test = fopen(path.c_str(), "rb");
 
-	if (in == nullptr) {
+	if (test == nullptr) {
 		cout << "Cant open the file" << endl;
 		return 1;
 	}
+	fclose(test);
 
 	//counts every letter 
 
-	int freqCount[256] = { 0 };
-	int c;
-	long total = 0;
-	while ((c = fgetc(in)) != EOF) {
-		freqCount[c]++;
-		total++;
-	}
-	fclose(in);
+	RoundInfo rounds[maxRounds];
+	int roundCount = 0;
+	string current = path;		//the file that the next round compresses
+	long ogSize = 0;
+	long finalSize = 0;
+	bool reachedMax = false;
 
-	//writes frequency table + collects for tree
-	FILE* out = fopen("frequency.txt", "w");
+	for (int r = 1; r <= maxRounds; r++) {
+		string next = path + ".round" + to_string(r) + ".tmp";
+		RoundInfo info;
+		long inSize = 0, outSize = 0;
 
-	if (out == nullptr) {
-		cout << "Could not create frequency.txt" << endl;
-		return 1;
-	}
-
-	char chars[256];
-	int freqs[256];
-	int n = 0;
-
-	for (int i = 0; i < 256;i++) {
-		if (freqCount[i] > 0) {
-			fprintf(out, "%s  %d\n", CharName(i).c_str(), freqCount[i]);
-			chars[n] = (char)i;
-			freqs[n] = freqCount[i];
-			n++;
+		if (!CompressRound(current, next, info, inSize, outSize, r == 1)) {
+			remove(next.c_str());
+			if (current != path)
+				remove(current.c_str());
+			return 1;
 		}
+		if (r == 1)
+			ogSize = inSize;
+
+		//the first round is always kept, the next ones only if they make the file smaller 
+		if (r > 1 && outSize >= inSize) {
+			cout << "Round " << r << ": " << inSize << "->" << outSize << " bytes, no gain. Stopping." << endl;
+			remove(next.c_str());
+			break;
+		}
+
+		cout << "Round " << r << ": " << inSize << "->" << outSize << " bytes" << endl;
+		rounds[roundCount++] = info;
+
+		if (current != path)	//the previous round's file is no longer needed 
+			remove(current.c_str());
+		current = next;
+		finalSize = outSize;
+
+		if (outSize == 0)	//nothing left that could be compressed
+			break;
+		if (r == maxRounds)
+			reachedMax = true;
 	}
-	fclose(out);
+	if (reachedMax)
+		cout << "Reached maximum of " << maxRounds << "rounds." << endl;
 
-	if (n == 0)
-		cout << "There are no letters, frequency.txt is empty" << endl;
-	else
-		cout << ("Frequencies are saved to frequency.txt") << endl;
-
-	//builds huffman tree from table 
-
-	HuffmanTree t;
-	t.Build(chars, freqs, n);
-
-	//encode file: document.txt -> document.txt.com
-
+	//the result of the last successful round becomes document.txt.com
 	string comPath = path + ".com";
-	int padBits = t.Encode(path, comPath);
-	if (padBits < 0) {
+	remove(comPath.c_str());
+	if (rename(current.c_str(), comPath.c_str()) != 0) {
 		cout << "Cannot create the compressed file." << endl;
+		remove(current.c_str());
 		return 1;
 	}
-	cout << "Compressed file saved to " << comPath << endl;
+	cout << "Compressed file saved to: " << comPath << endl;
 
-	//save codes next to input: document.txt -> document.txt.cod
-
+	//the result of the last successful round becomes document.txt -> document.txt.cod
 	string codPath = path + ".cod";
-	if (!t.SaveCodes(codPath, padBits)) {
+	if (!SaveRounds(codPath, rounds, roundCount)) {
 		cout << "Cannot save codes to file." << endl;
 		return 1;
 	}
-	cout << "Codes are saved to " << codPath << endl;
+	cout << "Codes are saved to: " << codPath << endl;
 
 	//compare sizes
-	cout << "Original size:   " << total << " bytes" << endl;
-	cout << "Compressed size: " << t.GetCompressedSize() << " bytes" << endl;
-	cout << "Padding bits in last byte: " << padBits << endl << endl;
+	cout << "Original size: " << ogSize << " bytes" << endl;
+	cout << "Compressed size: " << finalSize << " bytes" << endl;
+	cout << "Compression rounds: " << roundCount << endl << endl;
 
-
-	//prove the .cod file is reusable by loading it into a new tree and printing the codes
-
-	string loaded[256];
-	int loadedPad = 0;
-	int count = t.LoadCodes(codPath, loaded, loadedPad);
-	cout << "Reloaded: " << count << " codes from the .cod file (padding = " << loadedPad << "):" << endl;
-	for (int i = 0; i < 256; i++) {
-		if (loaded[i] != "") {
-			cout << CharName(i) << " : " << loaded[i] << endl;
-		}
+	//prove .cod file is reusable by loading it again without the original file
+	RoundInfo loaded[maxRounds];
+	int loadedCount = 0;
+	if (!LoadRounds(codPath, loaded, loadedCount)) {
+		cout << "Could not read the .cod file back" << endl;
+		return 1;
+	}
+	cout << "Reloaded: " << loadedCount << " round(s) from the .cod file" << endl;
+	for (int r = 0; r < loadedCount; r++) {
+		int numCodes = 0;
+		for (int i = 0; i < 256; i++)
+			if (loaded[r].codes[i] != "")
+				numCodes++;
+		cout << " Round " << (r + 1) << ": " << numCodes << " codes, padding = " << loaded[r].padBits << endl;
 	}
 
 	return 0;
 }
 
-void PrintUsage() {
-	cout << "Usage: " << endl;
-	cout << "  Application.exe -c inputfile		compress inputfile (creates inputfile.com and inputfile.cod)" << endl;
-	cout << "  Application.exe -d filename		decompress filename (a. com file, uses its .cod file)" << endl;
-}
-
-int main(int argc, char* argv[]) {
-	//command line mode: Application.exe -c inputfile	/	Application.exe -d filename
-	if (argc > 1) {
-		string option = argv[1];
-
-		if (argc == 3 && option == "-c") 
-			return CompressFile(CleanPath(argv[2]));
-		if (argc == 3 && option == "-d")
-			return DecompressFile(CleanPath(argv[2]));
-
-		PrintUsage();
-		return 1;
-	}
-	
-
+int main() {
 	//ask user with simple menu
 	string choice;
+	while (1) {
 		printf("\n\n");
 		cout << "==============================================================" << endl;
 		cout << "  Huffman Compression" << endl;
 		cout << "==============================================================" << endl;
 		cout << "1) Compress file" << endl;
 		cout << "2) Decompress a .com file" << endl;
+		cout << "3) Exit" << endl;
+		cout << "Choose :";
 		getline(cin, choice);
 
 		string path;
 		if (choice == "1") {
-			cout << "Enter pathway of file: " << endl;
-			getline(cin, path);
-			return CompressFile(CleanPath(path));
+			CompressFile();
 		}
-		if (choice == "2") {
-			cout << "Enter pathway of .com file: " << endl;
-			getline(cin, path);
-			return DecompressFile(CleanPath(path));
+		else if (choice == "2") {
+			DecompressFile();
 		}
-
-		cout << "Invalid choice." << endl;
-		return 1;
+		else if (choice == "3") {
+			return 0;
+		}
+		else {
+			cout << "Invalid choice." << endl;
+			return 1;
+		}
+	}
 }
